@@ -1,0 +1,1 @@
+{"description":"Serververifiering av Apple/Google-kvitton för tales_unlock_all. Inga beroenden, Node 20+.","name":"tales-and-tails-verify-server","private":true,"scripts":{"start":"node --experimental-strip-types src/index.ts","test":"node --experimental-strip-types --test test/*.test.ts"},"type":"module","version":"1.0.0"}

@@ -1,0 +1,17 @@
+node_modules/
+*.keystore
+*.jks
+*.p8
+.env
+.env.*
+!.env.example
+# www/, ios/ och android/ committas medvetet (CI bygger från dem).
+# Ljudpaket byggs lokalt, checkas aldrig in (masters ligger separat, rör dem inte)
+language-packs/output/
+ios-audio-packs/
+manual-build/
+keys/
+play-upload/
+android/lang_*/
+android/app/build/
+android/local.properties

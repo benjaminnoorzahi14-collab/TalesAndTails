@@ -1,0 +1,30 @@
+{
+  "dependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/ios": "^9.0.0",
+    "@capacitor/preferences": "^9.0.0",
+    "tales-iap": "file:./plugins/tales-iap",
+    "tales-audio": "file:./plugins/tales-audio"
+  },
+  "description": "Tales & Tails \u2014 Capacitor-paketering (iOS/Android). 450 sagor, 9 spr\u00e5k, 45 gratis, eng\u00e5ngsk\u00f6p 99 kr (tales_unlock_all).",
+  "devDependencies": {
+    "@capacitor/cli": "^9.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "^7.0.0"
+  },
+  "name": "tales-and-tails",
+  "private": true,
+  "scripts": {
+    "build:web": "echo 'TODO: koppla till webbappens byggkommando (React/Vite) och s\u00e4tt webDir i capacitor.config.ts till dess dist-mapp' && exit 1",
+    "cap:android": "npx cap open android",
+    "cap:ios": "npx cap open ios",
+    "cap:sync": "npx cap sync",
+    "server:test": "node --experimental-strip-types --test server/test/*.test.ts",
+    "server:typecheck": "tsc --noEmit -p server/tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "type": "module",
+  "version": "1.0.0"
+}

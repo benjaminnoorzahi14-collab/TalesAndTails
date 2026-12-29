@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Tales &amp; Tails</string>
+    <string name="title_activity_main">Tales &amp; Tails</string>
+    <string name="package_name">com.benjaminnoorzahi.talesandtails</string>
+    <string name="custom_url_scheme">com.benjaminnoorzahi.talesandtails</string>
+</resources>

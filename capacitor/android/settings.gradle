@@ -1,0 +1,4 @@
+include ':app'
+
+apply from: 'capacitor.settings.gradle'
+include ':lang_sv', ':lang_en', ':lang_fa', ':lang_ar', ':lang_es', ':lang_de', ':lang_ru', ':lang_hi', ':lang_zh'

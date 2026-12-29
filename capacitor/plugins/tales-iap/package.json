@@ -1,0 +1,1 @@
+{"capacitor":{"android":{"src":"android"},"ios":{"src":"ios"}},"description":"Capacitor-plugin: StoreKit 2 (iOS) + Play Billing (Android) för tales_unlock_all.","main":"src/index.ts","name":"tales-iap","peerDependencies":{"@capacitor/core":"^9.0.0"},"private":true,"type":"module","types":"src/index.ts","version":"1.0.0"}

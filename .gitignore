@@ -1,0 +1,17 @@
+# Secrets — never commit
+*.p8
+*.jks
+*.keystore
+keystore.properties
+capacitor/keys/
+capacitor/play-upload/
+.env
+# Build / deps
+node_modules/
+capacitor/android/app/build/
+capacitor/android/local.properties
+capacitor/manual-build/
+# Audio packs are hosted separately (not in git)
+capacitor/ios-audio-packs/
+capacitor/android/lang_*/
+.DS_Store

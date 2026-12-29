@@ -1,0 +1,1 @@
+{"capacitor":{"ios":{"src":"ios"}},"description":"iOS audio language packs for Tales & Tails (same JS interface as Android AssetPacks).","main":"src/index.ts","name":"tales-audio","peerDependencies":{"@capacitor/core":"^9.0.0"},"private":true,"type":"module","types":"src/index.ts","version":"1.0.0"}

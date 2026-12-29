@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="sv"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Tales &amp; Tails</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#101d42;color:#fff}
+header{padding:20px 16px 8px;text-align:center}h1{margin:0;font-size:30px}.sub{opacity:.85}
+main{padding:12px 16px 40px;max-width:720px;margin:auto}
+.langs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}
+button{font:inherit;border:0;border-radius:16px;padding:14px;background:#22336b;color:#fff;cursor:pointer}
+button.sel{background:#ffb340;color:#201400;font-weight:700}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.animal{background:#1b2a5e;border-radius:20px;padding:16px 6px;text-align:center;font-size:44px}
+.animal b{display:block;font-size:16px;margin-top:6px}.animal span{font-size:12px;opacity:.8}
+.story{display:flex;justify-content:space-between;width:100%;text-align:left;margin:8px 0;background:#1b2a5e}
+.lock{opacity:.75}.free{color:#8fe388;font-weight:700}
+.card{background:#1b2a5e;border-radius:20px;padding:18px;margin:12px 0;line-height:1.55}
+audio{width:100%;margin:12px 0}.row{display:flex;gap:8px;flex-wrap:wrap}.row button{flex:1}
+input{font:inherit;padding:12px;border-radius:12px;border:0;width:110px;text-align:center}
+footer{text-align:center;opacity:.8;padding:18px}.rtl{direction:rtl;text-align:right}
+</style></head><body>
+<header><h1>🌙 Tales &amp; Tails</h1><div class="sub" id="tagline"></div></header>
+<main id="app">…</main>
+<footer>Inga annonser. Tryggt för barn.</footer>
+<script>
+const LANGS=[['sv','Svenska'],['en','English'],['fa','فارسی'],['ar','العربية'],['es','Español'],['de','Deutsch'],['ru','Русский'],['hi','हिन्दी'],['zh','中文']];
+const ANIMALS=[['bao','Bao','🐼','Kina'],['misha','Misha','🐻','Ryssland'],['layla','Layla','🐪','Arabvärlden'],['raja','Raja','🐯','Indien'],['toro','Toro','🐂','Spanien'],['leo','Leo','🦁','England'],['tavus','Tavus','🦚','Persien'],['maja','Maja','🫎','Sverige'],['fritz','Fritz','🦊','Tyskland']];
+const UI={sv:{tag:'Sagor från 9 länder på 9 språk',free:'Gratis',locked:'🔒 Lås upp alla sagor',dl:'Ladda ner ljudpaket',play:'Lyssna',fav:'Favoriter',restore:'Återställ köp',buy:'Lås upp alla 450 sagor',gate:'Föräldralås: vad är',wrong:'Fel svar, försök igen',help:'Hjälp för vuxna: Benjamin.noorzahi@gmail.com',back:'← Tillbaka',dlmsg:'Ljudet för detta språk laddas ner en gång och fungerar sedan offline.',wait:'Laddar ner…',owned:'Alla sagor är upplåsta 🎉',price:'99 kr, engångsköp. Ingen prenumeration.'},
+en:{tag:'Stories from 9 countries in 9 languages',free:'Free',locked:'🔒 Unlock all stories',dl:'Download audio pack',play:'Listen',fav:'Favourites',restore:'Restore Purchases',buy:'Unlock all 450 stories',gate:'Parent gate: what is',wrong:'Wrong answer, try again',help:'Help for grown-ups: Benjamin.noorzahi@gmail.com',back:'← Back',dlmsg:'Audio for this language downloads once, then works offline.',wait:'Downloading…',owned:'All stories are unlocked 🎉',price:'One-time purchase. No subscription.'}};
+let lang=localStorage.lang||'sv', stories=[], unlocked=localStorage.unlocked==='1';
+let favs=JSON.parse(localStorage.favs||'[]');
+const $=id=>document.getElementById(id), ui=()=>UI[lang]||UI.en;
+const P=()=>window.Capacitor&&Capacitor.Plugins;
+function save(){localStorage.lang=lang;localStorage.favs=JSON.stringify(favs);if(unlocked)localStorage.unlocked='1'}
+async function checkOwned(){try{const r=await P().TalesIAP.checkEntitlement({productId:'tales_unlock_all'});if(r.proofs&&r.proofs.length){unlocked=true;save()}}catch(e){}}
+function home(){
+ document.documentElement.dir=(lang==='ar'||lang==='fa')?'rtl':'ltr';
+ $('tagline').textContent=ui().tag;
+ $('app').innerHTML=`<div class="langs">${LANGS.map(([c,n])=>`<button class="${c===lang?'sel':''}" onclick="setLang('${c}')">${n}</button>`).join('')}</div>
+ <div class="grid">${ANIMALS.map(([id,n,e,c])=>`<button class="animal" onclick="list('${id}')">${e}<b>${n}</b><span>${c} · 50</span></button>`).join('')}</div>
+ <div class="card"><div class="row"><button onclick="gate('buy')">${unlocked?ui().owned:ui().buy}</button><button onclick="gate('restore')">${ui().restore}</button><button onclick="gate('help')">${'Hjälp / Help'}</button></div>
+ <p>${ui().price}</p><p id="msg"></p></div>`;
+}
+function setLang(c){lang=c;save();home()}
+function list(cid){
+ const a=ANIMALS.find(x=>x[0]===cid), ss=stories.filter(s=>s.c===cid);
+ $('app').innerHTML=`<button onclick="home()">${ui().back}</button><h2>${a[2]} ${a[1]}</h2>`+
+ ss.map(s=>{const t=s.t[lang]||s.t.en,open=s.free||unlocked;
+  return `<button class="story ${open?'':'lock'}" onclick="openStory('${cid}','${s.id}')"><span>${t.title}</span><span class="${s.free?'free':''}">${s.free?ui().free:(unlocked?'':'🔒')}</span></button>`}).join('');
+}
+async function audioSrc(s){
+ const ext=(window.Capacitor&&Capacitor.getPlatform&&Capacitor.getPlatform()==='ios')?'m4a':'ogg';const name=`${s.c}-${s.id}-${lang}.${ext}`;
+ if(P()&&P().AssetPacks){const r=await P().AssetPacks.getPackPath({pack:'lang_'+lang});
+   if(r.path)return Capacitor.convertFileSrc(r.path+'/audio/'+name); return null;}
+ return 'audio/'+name;
+}
+async function openStory(cid,id){
+ const s=stories.find(x=>x.c===cid&&x.id===id);
+ if(!s.free&&!unlocked)return gate('buy');
+ const t=s.t[lang]||s.t.en, fav=favs.includes(cid+'/'+id);
+ $('app').innerHTML=`<button onclick="list('${cid}')">${ui().back}</button>
+ <div class="card ${lang==='ar'||lang==='fa'?'rtl':''}"><h2>${t.title}</h2>
+ <div id="audioBox"><button onclick="loadAudio('${cid}','${id}')">${ui().play} ▶</button></div>
+ ${t.pages.map(p=>`<p>${p}</p>`).join('')}
+ <button onclick="toggleFav('${cid}','${id}')">${fav?'❤️':'🤍'} ${ui().fav}</button></div>`;
+}
+async function loadAudio(cid,id){
+ const s=stories.find(x=>x.c===cid&&x.id===id), box=$('audioBox');
+ box.innerHTML=ui().wait;
+ const src=await audioSrc(s);
+ if(!src){box.innerHTML=`<p>${ui().dlmsg}</p><button onclick="downloadPack('${cid}','${id}')">${ui().dl}</button>`;return;}
+ box.innerHTML=`<audio controls autoplay src="${src}"></audio>
+ <div class="row"><button onclick="rate(0.75)">0.75×</button><button onclick="rate(1)">1×</button><button onclick="rate(1.25)">1.25×</button></div>`;
+}
+function rate(r){document.querySelector('audio').playbackRate=r}
+async function downloadPack(cid,id){
+ const box=$('audioBox');box.innerHTML=ui().wait;
+ try{await P().AssetPacks.fetchPack({pack:'lang_'+lang});
+  const poll=setInterval(async()=>{const r=await P().AssetPacks.getPackPath({pack:'lang_'+lang});
+   if(r.path){clearInterval(poll);loadAudio(cid,id)}},2000);
+ }catch(e){box.innerHTML='⚠️ '+e.message}
+}
+function toggleFav(cid,id){const k=cid+'/'+id;favs=favs.includes(k)?favs.filter(x=>x!==k):[...favs,k];save();openStory(cid,id)}
+let gateAction=null,gateAns=0;
+function gate(action){
+ gateAction=action;const a=6+Math.floor(Math.random()*8),b=6+Math.floor(Math.random()*8);gateAns=a+b;
+ $('app').innerHTML=`<div class="card"><h2>🔐 ${ui().gate} ${a} + ${b}?</h2>
+ <div class="row"><input id="gateIn" type="number" inputmode="numeric"><button onclick="gateOk()">OK</button><button onclick="home()">${ui().back}</button></div><p id="msg"></p></div>`;
+}
+async function gateOk(){
+ if(+$('gateIn').value!==gateAns){$('msg').textContent=ui().wrong;return}
+ if(gateAction==='help'){$('app').innerHTML=`<div class="card"><p>${ui().help}</p><button onclick="home()">${ui().back}</button></div>`;return}
+ home();const msg=$('msg');msg.textContent='…';
+ try{
+  if(gateAction==='buy'){
+   const prod=await P().TalesIAP.getProduct({productId:'tales_unlock_all'}).catch(()=>null);
+   const r=await P().TalesIAP.purchase({productId:'tales_unlock_all'});
+   if(r.status==='purchased'){unlocked=true;save();
+     try{await P().TalesIAP.acknowledge({purchaseToken:r.proof.proof})}catch(e){}
+     home();$('msg').textContent=ui().owned;}
+   else msg.textContent=r.status;
+  }else{
+   const r=await P().TalesIAP.restorePurchases({productId:'tales_unlock_all'});
+   if(r.proofs&&r.proofs.length){unlocked=true;save();home();$('msg').textContent=ui().owned}
+   else msg.textContent='—';
+  }
+ }catch(e){msg.textContent='⚠️ '+e.message}
+}
+fetch('data.json').then(r=>r.json()).then(d=>{stories=d;home();checkOwned()});
+</script></body></html>
