@@ -7,10 +7,14 @@ import ZIPFoundation
 /// the audio file extension (.m4a AAC on iOS, .ogg Opus on Android;
 /// WKWebView cannot play Ogg Opus).
 ///
-/// Packs: lang_<code>.zip containing audio/<animal>-<story>-<code>.m4a,
-/// hosted at TalesAudioPackBaseURL (Info.plist). Downloaded once on
-/// first use of a language, unzipped to Application Support, then
-/// fully offline. No tracking, no account, no analytics.
+/// Packs: a manifest lang_<code>.json at TalesAudioPackBaseURL
+/// (Info.plist) lists part zips (lang_<code>_1.zip, _2.zip, ...), each
+/// containing audio/<animal>-<story>-<code>.m4a files. All parts are
+/// downloaded once on first use of a language and unzipped into the
+/// same folder in Application Support, then fully offline. A
+/// ".complete" marker is written only after every part arrived and
+/// the file count matches the manifest. No tracking, no account,
+/// no analytics.
 @objc(TalesAudioPlugin)
 public class TalesAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "TalesAudioPlugin"
@@ -26,8 +30,11 @@ public class TalesAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         return base.appendingPathComponent("audio-packs/\(pack)", isDirectory: true)
     }
     private func isInstalled(_ pack: String) -> Bool {
-        FileManager.default.fileExists(
-            atPath: packDir(pack).appendingPathComponent("audio").path)
+        let dir = packDir(pack)
+        return FileManager.default.fileExists(
+            atPath: dir.appendingPathComponent("audio").path)
+            && FileManager.default.fileExists(
+                atPath: dir.appendingPathComponent(".complete").path)
     }
 
     @objc func getPackPath(_ call: CAPPluginCall) {
@@ -40,22 +47,44 @@ public class TalesAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         if isInstalled(pack) { call.resolve(); return }
         guard let base = Bundle.main.object(forInfoDictionaryKey: "TalesAudioPackBaseURL") as? String,
               !base.contains("REPLACE-WITH"),
-              let url = URL(string: base + pack + ".zip") else {
+              let manifestURL = URL(string: base + pack + ".json") else {
             call.reject("Ljudpaketets adress är inte konfigurerad (TalesAudioPackBaseURL).")
             return
         }
         Task {
             do {
-                let (tmp, response) = try await URLSession.shared.download(from: url)
-                guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                    call.reject("Nedladdningen av ljudpaketet misslyckades."); return
+                let (mdata, mresp) = try await URLSession.shared.data(from: manifestURL)
+                guard let mhttp = mresp as? HTTPURLResponse, mhttp.statusCode == 200,
+                      let manifest = try JSONSerialization.jsonObject(with: mdata) as? [String: Any],
+                      let parts = manifest["parts"] as? [String], !parts.isEmpty else {
+                    call.reject("Kunde inte läsa ljudpaketets innehållslista."); return
                 }
+                let expected = (manifest["files"] as? NSNumber)?.intValue ?? 0
                 let dest = packDir(pack)
                 try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
-                try FileManager.default.unzipItem(at: tmp, to: dest)
-                guard isInstalled(pack) else {
+                for part in parts {
+                    guard let purl = URL(string: base + part) else {
+                        call.reject("Felaktig deladress i ljudpaketet."); return
+                    }
+                    let (tmp, presp) = try await URLSession.shared.download(from: purl)
+                    guard let phttp = presp as? HTTPURLResponse, phttp.statusCode == 200 else {
+                        call.reject("Nedladdningen av en del av ljudpaketet misslyckades."); return
+                    }
+                    try FileManager.default.unzipItem(at: tmp, to: dest)
+                }
+                let audioDir = dest.appendingPathComponent("audio")
+                guard FileManager.default.fileExists(atPath: audioDir.path) else {
                     call.reject("Ljudpaketet saknar audio-mapp."); return
                 }
+                if expected > 0 {
+                    let count = (try? FileManager.default.contentsOfDirectory(
+                        atPath: audioDir.path))?.filter { $0.hasSuffix(".m4a") }.count ?? 0
+                    guard count == expected else {
+                        call.reject("Ljudpaketet blev ofullständigt (\(count)/\(expected) filer)."); return
+                    }
+                }
+                try "ok".write(to: dest.appendingPathComponent(".complete"),
+                               atomically: true, encoding: .utf8)
                 call.resolve()
             } catch {
                 call.reject("Ljudpaket: \(error.localizedDescription)")

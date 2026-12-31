@@ -30,7 +30,7 @@
 		<false/>
 	</dict>
 	<key>TalesAudioPackBaseURL</key>
-	<string>https://REPLACE-WITH-PACK-HOSTING.example/tales-audio/</string>
+	<string>https://pub-e5e1c0ebf05d41d99672192bbc5eda0a.r2.dev/</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
