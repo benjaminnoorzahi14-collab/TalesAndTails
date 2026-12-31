@@ -1,6 +1,18 @@
 # Codemagic build for Tales & Tails iOS -> TestFlight.
-# Mirrors .github/workflows/ios-testflight.yml (same signing route:
-# automatic signing via App Store Connect API key + allowProvisioningUpdates).
+# Signing: MANUAL signing, mirroring the proven SnabbOffert setup
+# (GitHub runs #11-14, Build 14 submitted). Automatic signing via API key
+# failed on Codemagic build #2 (2026-12-31): Xcode demanded an
+# "iOS App Development" provisioning profile for the App target and
+# -allowProvisioningUpdates did not create one. So the workflow now:
+#   1. Creates a fresh Apple Distribution certificate + App Store
+#      provisioning profile via the App Store Connect API (same Admin key),
+#      installs cert in a temporary keychain and profile in the standard
+#      profile directories.
+#   2. Patches ONLY the App target in project.pbxproj to manual signing
+#      (CODE_SIGN_STYLE=Manual, "Apple Distribution", profile specifier).
+#   3. Archives/exports with manual signing; on failure the step prints a
+#      folded summary of the "error:" lines last (readable in a phone
+#      screenshot) and exits with xcodebuild's own status code.
 #
 # Required environment variables (Codemagic app -> Settings -> Environment
 # variables, group "asc_keys"; mark ASC_KEY_P8 as secure):
@@ -68,32 +80,482 @@ workflows:
           openssl pkey -in "$KEY_PATH" -noout \
             || { echo "ASC_KEY_P8 failed openssl parse - the pasted key is incomplete or corrupted."; exit 1; }
           echo "API key OK (shape + openssl parse)."
-      - name: Archive (automatic signing via API key)
+      - name: Prepare manual signing (distribution cert + App Store profile via API)
         script: |
-          KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          export BUNDLE_ID="com.benjaminnoorzahi.talesandtails"
+          python3 - <<'PYEOF'
+          """Prepare manual signing via the App Store Connect API.
+
+          Creates (with the Admin API key validated in the previous step):
+            1. The Bundle ID resource if missing.
+            2. A fresh Apple Distribution certificate (RSA key + CSR are
+               generated on this runner; the private key never leaves it).
+               Existing DISTRIBUTION certificates are deleted first
+               (rotation - every cert in this team is CI-created, and
+               Apple's cap on distribution certs must never stop a build).
+            3. An App Store provisioning profile bound to that certificate.
+          Installs the certificate (.p12) into its own unlocked keychain and
+          the profile into both profile directories, so xcodebuild can sign
+          manually. NEVER prints: JWT, .p8 contents, private key, password.
+          API errors print HTTP status + error titles, then exit 1.
+          (Adapted from the proven SnabbOffert workflow, runs #11-14.)
+          """
+          import base64
+          import json
+          import os
+          import plistlib
+          import re
+          import secrets
+          import subprocess
+          import sys
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          API = "https://api.appstoreconnect.apple.com/v1"
+          KEY_ID = os.environ["ASC_KEY_ID"]
+          ISSUER_ID = os.environ["ASC_ISSUER_ID"]
+          KEY_PATH = os.environ.get(
+              "KEY_PATH",
+              os.path.expanduser(f"~/.appstoreconnect/private_keys/AuthKey_{KEY_ID}.p8"),
+          )
+          BUNDLE_IDENTIFIER = os.environ["BUNDLE_ID"]
+          PROFILE_NAME = "TalesAndTails App Store CI"
+          WORKDIR = os.path.expanduser("~/signing")
+          os.makedirs(WORKDIR, exist_ok=True)
+
+
+          def fail(msg):
+              print(f"ERROR: {msg}")
+              sys.exit(1)
+
+
+          def b64u(b):
+              return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+          def make_jwt():
+              now = int(time.time())
+              header = b64u(json.dumps(
+                  {"alg": "ES256", "typ": "JWT", "kid": KEY_ID},
+                  separators=(",", ":")).encode())
+              payload = b64u(json.dumps(
+                  {"iss": ISSUER_ID, "iat": now, "exp": now + 600,
+                   "aud": "appstoreconnect-v1"},
+                  separators=(",", ":")).encode())
+              signing_input = (header + "." + payload).encode()
+              proc = subprocess.run(
+                  ["openssl", "dgst", "-sha256", "-sign", KEY_PATH],
+                  input=signing_input, capture_output=True)
+              der = proc.stdout
+              if proc.returncode != 0 or not der or der[0] != 0x30:
+                  fail("Could not sign an API token with the .p8 key (openssl).")
+
+              def read_len(d, i):
+                  n = d[i]
+                  i += 1
+                  if n & 0x80:
+                      k = n & 0x7F
+                      n = int.from_bytes(d[i:i + k], "big")
+                      i += k
+                  return n, i
+
+              _, i = read_len(der, 1)
+              parts = []
+              for _ in range(2):
+                  if der[i] != 0x02:
+                      fail("Unexpected DER format in the JWT signature.")
+                  ln, j = read_len(der, i + 1)
+                  parts.append(int.from_bytes(der[j:j + ln], "big"))
+                  i = j + ln
+              raw = parts[0].to_bytes(32, "big") + parts[1].to_bytes(32, "big")
+              return header + "." + payload + "." + b64u(raw)
+
+
+          def api(method, path, body=None):
+              url = API + path
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(
+                  url, data=data, method=method,
+                  headers={"Authorization": "Bearer " + make_jwt(),
+                           "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req) as resp:
+                      raw = resp.read().decode()
+                      return resp.status, (json.loads(raw) if raw else {})
+              except urllib.error.HTTPError as e:
+                  raw = e.read().decode()
+                  try:
+                      errors = json.loads(raw).get("errors", [])
+                  except Exception:
+                      errors = []
+                  print(f"API {method} {path}: HTTP {e.code}")
+                  for err in errors[:3]:
+                      print("  -", err.get("title"), "|", (err.get("detail") or "")[:200])
+                  fail(f"App Store Connect API answered HTTP {e.code} for {method} {path} "
+                       "- see the error titles above. Nothing more is built until the API step passes.")
+              except Exception as e:
+                  fail(f"Network error against App Store Connect API ({method} {path}): {e}")
+
+
+          def api_soft(method, path):
+              """Like api() but no fail() on HTTP errors: prints status +
+              error titles and returns None. Used for certificate rotation,
+              where a failed DELETE must not stop the build - the create
+              afterwards reports its own errors."""
+              url = API + path
+              req = urllib.request.Request(
+                  url, method=method,
+                  headers={"Authorization": "Bearer " + make_jwt(),
+                           "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req) as resp:
+                      raw = resp.read().decode()
+                      return resp.status, (json.loads(raw) if raw else {})
+              except urllib.error.HTTPError as e:
+                  raw = e.read().decode()
+                  try:
+                      errors = json.loads(raw).get("errors", [])
+                  except Exception:
+                      errors = []
+                  print(f"API {method} {path}: HTTP {e.code} (continuing anyway)")
+                  for err in errors[:3]:
+                      print("  -", err.get("title"), "|", (err.get("detail") or "")[:200])
+                  return None
+              except Exception as e:
+                  print(f"Network error against App Store Connect API ({method} {path}): {e} "
+                        "(continuing anyway)")
+                  return None
+
+
+          def run(cmd, **kw):
+              proc = subprocess.run(cmd, capture_output=True, text=True, **kw)
+              if proc.returncode != 0:
+                  fail(f"Command failed ({' '.join(cmd[:3])}...): "
+                       f"{(proc.stderr or proc.stdout or '').strip()[:300]}")
+              return proc
+
+
+          # --- 1. Bundle ID ---------------------------------------------------
+          status, data = api(
+              "GET",
+              "/bundleIds?filter[identifier]="
+              + urllib.parse.quote(BUNDLE_IDENTIFIER) + "&limit=10")
+          items = data.get("data", [])
+          if items:
+              bundle_res_id = items[0]["id"]
+              print(f"Bundle ID already exists: {BUNDLE_IDENTIFIER} (resource {bundle_res_id})")
+          else:
+              status, data = api("POST", "/bundleIds", {"data": {
+                  "type": "bundleIds",
+                  "attributes": {"name": "TalesAndTails", "platform": "IOS",
+                                 "identifier": BUNDLE_IDENTIFIER}}})
+              bundle_res_id = data["data"]["id"]
+              print(f"Bundle ID created: {BUNDLE_IDENTIFIER} (resource {bundle_res_id})")
+
+          # Certificate rotation: Apple caps DISTRIBUTION certificates per
+          # team (historically 2) and every run creates a new one, because the
+          # private key is generated per run and never leaves the runner. In
+          # this team ALL distribution certificates are CI-created (the team
+          # had 0 before SnabbOffert run #7 and Benjamin has no Mac), so the
+          # existing ones are deleted here before a new one is created - the
+          # count stays at 1 and the cap can never stop a build. A failed
+          # DELETE is printed but does not stop the build: the create below
+          # reports its own errors.
+          status, data = api(
+              "GET", "/certificates?filter[certificateType]=DISTRIBUTION&limit=50")
+          existing_certs = data.get("data", [])
+          print(f"Existing DISTRIBUTION certificates in the team: {len(existing_certs)} "
+                "- deleting them before a new one is created (rotation).")
+          for old_cert in existing_certs:
+              result = api_soft("DELETE", f"/certificates/{old_cert['id']}")
+              if result is not None:
+                  print(f"Deleted old CI certificate (resource {old_cert['id']}).")
+
+          # --- 2. Key + CSR + distribution certificate ------------------------
+          priv_key = os.path.join(WORKDIR, "dist.key")
+          csr_path = os.path.join(WORKDIR, "dist.csr")
+          run(["openssl", "genpkey", "-algorithm", "RSA",
+               "-pkeyopt", "rsa_keygen_bits:2048", "-out", priv_key])
+          run(["openssl", "req", "-new", "-key", priv_key, "-out", csr_path,
+               "-subj", "/CN=TalesAndTails CI/O=Benjamin Noorzahi/C=SE"])
+          csr_pem = open(csr_path, encoding="utf-8").read()
+
+          status, data = api("POST", "/certificates", {"data": {
+              "type": "certificates",
+              "attributes": {"certificateType": "DISTRIBUTION", "csrContent": csr_pem}}})
+          cert = data["data"]
+          cert_id = cert["id"]
+          cert_der = base64.b64decode(cert["attributes"]["certificateContent"])
+          cer_path = os.path.join(WORKDIR, "dist.cer")
+          pem_path = os.path.join(WORKDIR, "dist.pem")
+          with open(cer_path, "wb") as f:
+              f.write(cert_der)
+          run(["openssl", "x509", "-inform", "DER", "-in", cer_path, "-out", pem_path])
+          print(f"Distribution certificate created (resource {cert_id}).")
+
+          password = secrets.token_urlsafe(24)
+          p12_path = os.path.join(WORKDIR, "dist.p12")
+          env = dict(os.environ)
+          env["SIGNING_PASSWORD"] = password
+          proc = subprocess.run(
+              ["openssl", "pkcs12", "-export", "-inkey", priv_key, "-in", pem_path,
+               "-out", p12_path, "-name", "Apple Distribution CI",
+               "-passout", "env:SIGNING_PASSWORD"],
+              capture_output=True, text=True, env=env)
+          if proc.returncode != 0:
+              fail("Could not create a .p12 from the certificate: "
+                   + (proc.stderr or "").strip()[:300])
+
+          # --- 3. Provisioning profile ----------------------------------------
+          # Delete old CI profiles with exactly our name (the name must be unique).
+          status, data = api(
+              "GET", "/profiles?filter[name]="
+              + urllib.parse.quote(PROFILE_NAME) + "&limit=10")
+          for old in data.get("data", []):
+              api("DELETE", f"/profiles/{old['id']}")
+              print(f"Removed old CI profile (resource {old['id']}).")
+
+          status, data = api("POST", "/profiles", {"data": {
+              "type": "profiles",
+              "attributes": {"name": PROFILE_NAME, "profileType": "IOS_APP_STORE"},
+              "relationships": {
+                  "bundleId": {"data": {"type": "bundleIds", "id": bundle_res_id}},
+                  "certificates": {"data": [{"type": "certificates", "id": cert_id}]},
+              }}})
+          profile_blob = base64.b64decode(data["data"]["attributes"]["profileContent"])
+          m = re.search(rb"<\?xml.*?</plist>", profile_blob, re.S)
+          if not m:
+              fail("Could not read the created provisioning profile (plist missing).")
+          plist = plistlib.loads(m.group(0))
+          profile_uuid = plist["UUID"]
+          print(f"Profile created: {plist.get('Name')} (UUID {profile_uuid}, "
+                f"expires {plist.get('ExpirationDate')})")
+          for sub in ("Library/MobileDevice/Provisioning Profiles",
+                      "Library/Developer/Xcode/UserData/Provisioning Profiles"):
+              dest_dir = os.path.expanduser("~/" + sub)
+              os.makedirs(dest_dir, exist_ok=True)
+              with open(os.path.join(dest_dir, profile_uuid + ".mobileprovision"),
+                        "wb") as f:
+                  f.write(profile_blob)
+          print("Profile installed in both profile directories.")
+
+          # --- 4. Keychain + import -------------------------------------------
+          keychain = os.path.expanduser("~/build.keychain-db")
+          run(["security", "create-keychain", "-p", password, keychain])
+          run(["security", "set-keychain-settings", "-lut", "21600", keychain])
+          run(["security", "unlock-keychain", "-p", password, keychain])
+          existing = subprocess.run(
+              ["security", "list-keychains", "-d", "user"],
+              capture_output=True, text=True).stdout
+          paths = [p for p in re.findall(r'"([^"]+)"', existing) if p != keychain]
+          run(["security", "list-keychains", "-d", "user", "-s", keychain] + paths)
+          run(["security", "import", p12_path, "-k", keychain, "-P", password,
+               "-T", "/usr/bin/codesign", "-T", "/usr/bin/security"])
+          run(["security", "set-key-partition-list", "-S", "apple-tool:,apple:",
+               "-s", "-k", password, keychain])
+          print("Keychain created, unlocked and certificate imported "
+                "(identity 'Apple Distribution').")
+
+          # NOTE: the password is NOT exported to later steps - the keychain
+          # is created unlocked with a 6 h lock timeout, and archive/export/
+          # upload in the proven SnabbOffert runs passed without ever
+          # unlocking it again.
+          print("Manual signing prepared.")
+          PYEOF
+      - name: Set manual signing in the App target (pbxproj, App only)
+        script: |
+          python3 - <<'PYEOF'
+          """Patch ONLY the App target's XCBuildConfiguration blocks in
+          project.pbxproj to manual signing. Fails loudly (exit 1) unless
+          exactly the App target's Debug+Release configs were changed and
+          nothing else contains the profile specifier. SPM package targets
+          are NOT in this file's config blocks (they are synthesised from
+          Package.swift), and the PBXProject-level configs are left
+          untouched because configs are located strictly via the App
+          target's XCConfigurationList id.
+          (Adapted from the proven SnabbOffert workflow.)
+          """
+          import re
+          import sys
+
+          PATH = "capacitor/ios/App/App.xcodeproj/project.pbxproj"
+          PROFILE = "TalesAndTails App Store CI"
+
+          src = open(PATH, encoding="utf-8").read()
+
+          # 1. App target's configuration list id (comment carries the target name).
+          m = re.search(
+              r'buildConfigurationList = ([0-9A-F]+) /\* Build configuration list '
+              r'for PBXNativeTarget "App" \*/',
+              src,
+          )
+          if not m:
+              print("ERROR: Could not find the App target's buildConfigurationList in pbxproj.")
+              sys.exit(1)
+          list_id = m.group(1)
+
+          # 2. Config ids belonging to that list.
+          lm = re.search(
+              re.escape(list_id)
+              + r' /\* Build configuration list for PBXNativeTarget "App" \*/ = \{(.*?)\n\t\t\};',
+              src,
+              re.S,
+          )
+          if not lm:
+              print("ERROR: Could not find the App target's XCConfigurationList block.")
+              sys.exit(1)
+          config_ids = re.findall(r'([0-9A-F]+) /\* (?:Debug|Release) \*/,', lm.group(1))
+          if len(config_ids) != 2:
+              print(f"ERROR: Expected exactly 2 configurations for the App target, found {len(config_ids)}.")
+              sys.exit(1)
+
+          SETTINGS = [
+              ("CODE_SIGN_STYLE", "Manual"),
+              ("CODE_SIGN_IDENTITY", '"Apple Distribution"'),
+              ("PROVISIONING_PROFILE_SPECIFIER", f'"{PROFILE}"'),
+          ]
+
+
+          def patch_block(text, cid):
+              """Return text with the XCBuildConfiguration block for cid patched."""
+              bm = re.search(re.escape(cid) + r' /\* (?:Debug|Release) \*/ = \{', text)
+              if not bm:
+                  print(f"ERROR: Could not find the configuration block for {cid}.")
+                  sys.exit(1)
+              start = bm.start()
+              isa = text.find("isa = XCBuildConfiguration;", start)
+              bs = text.find("buildSettings = {", start)
+              if isa == -1 or bs == -1 or bs < isa:
+                  print(f"ERROR: Block {cid} lacks isa/buildSettings where expected.")
+                  sys.exit(1)
+              end = text.find("\n\t\t\t};", bs)
+              if end == -1:
+                  print(f"ERROR: Could not find the end of buildSettings for {cid}.")
+                  sys.exit(1)
+              block = text[bs:end]
+              for key, value in SETTINGS:
+                  pat = re.compile(r'^(\t\t\t\t)' + re.escape(key) + r' = .*;$', re.M)
+                  if pat.search(block):
+                      block = pat.sub(r'\g<1>' + f"{key} = {value};", block, count=1)
+                  else:
+                      # Insert right after the "buildSettings = {" line.
+                      block = block.replace(
+                          "buildSettings = {\n",
+                          f"buildSettings = {{\n\t\t\t\t{key} = {value};\n",
+                          1,
+                      )
+              # An sdk-conditional identity in the same block would override ours.
+              block = re.sub(
+                  r'^(\t\t\t\t)"CODE_SIGN_IDENTITY\[sdk=iphoneos\*\]" = .*;$',
+                  r'\g<1>"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";',
+                  block,
+                  flags=re.M,
+              )
+              return text[:bs] + block + text[end:]
+
+
+          for cid in config_ids:
+              src = patch_block(src, cid)
+
+          # 3. Verify: profile specifier appears exactly twice (Debug+Release
+          #    of App), and both App configs now carry all three settings.
+          count = src.count(f'PROVISIONING_PROFILE_SPECIFIER = "{PROFILE}";')
+          if count != 2:
+              print(f"ERROR: PROVISIONING_PROFILE_SPECIFIER occurs {count} times (expected 2).")
+              sys.exit(1)
+          for cid in config_ids:
+              bm = re.search(re.escape(cid) + r' /\* (?:Debug|Release) \*/ = \{', src)
+              bs = src.find("buildSettings = {", bm.start())
+              end = src.find("\n\t\t\t};", bs)
+              block = src[bs:end]
+              for key, value in SETTINGS:
+                  if f"{key} = {value};" not in block:
+                      print(f"ERROR: Configuration {cid} lacks '{key} = {value};' after patch.")
+                      sys.exit(1)
+
+          open(PATH, "w", encoding="utf-8").write(src)
+          print(f"Manual signing set for the App target (configurations: {', '.join(config_ids)}).")
+          print(f"PROVISIONING_PROFILE_SPECIFIER = \"{PROFILE}\" occurs exactly 2 times (App target only).")
+          PYEOF
+      - name: Archive (manual signing, CI cert + profile)
+        script: |
+          # Manual signing: CODE_SIGN_STYLE=Manual is passed globally on the
+          # command line (harmless for SPM library targets - they are not
+          # signed with any profile), while PROVISIONING_PROFILE_SPECIFIER +
+          # CODE_SIGN_IDENTITY live only in the App target's configurations
+          # (the pbxproj patch above). The certificate is in the unlocked CI
+          # keychain and the profile in the profile directories, both created
+          # by the API step earlier in this build.
+          # Full log to file + a folded summary of the error lines at the end
+          # of the step on failure, so the error fits in 1-2 phone
+          # screenshots. The step exits with xcodebuild's own status code.
+          LOG="$CM_BUILD_DIR/archive.log"
+          set +e
           xcodebuild archive \
             -project capacitor/ios/App/App.xcodeproj \
             -scheme App \
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$CM_BUILD_DIR/TalesAndTails.xcarchive" \
-            CURRENT_PROJECT_VERSION=$BUILD_NUMBER \
+            CURRENT_PROJECT_VERSION=${BUILD_NUMBER:-1} \
             DEVELOPMENT_TEAM=5V8NT83SB3 \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$KEY_PATH" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
-      - name: Export IPA
+            CODE_SIGN_STYLE=Manual 2>&1 | tee "$LOG"
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            echo ""
+            echo "================ ERROR SUMMARY (archive) ================"
+            grep -E "error:" "$LOG" | sed "s|/Users/builder/clone/||g" | sort -u | fold -s -w 90 | head -n 45
+            grep -E -A10 "following build commands failed" "$LOG" | sed "s|/Users/builder/clone/||g" | fold -s -w 90 | head -n 25
+            grep -E "\*\* ARCHIVE FAILED \*\*" "$LOG"
+            echo "================ END ERROR SUMMARY ================"
+            exit "$status"
+          fi
+      - name: Export IPA (manual signing)
         script: |
-          KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          cat > "$CM_BUILD_DIR/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>teamID</key>
+            <string>5V8NT83SB3</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>stripSwiftSymbols</key>
+            <true/>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+            <key>uploadSymbols</key>
+            <true/>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>com.benjaminnoorzahi.talesandtails</key>
+              <string>TalesAndTails App Store CI</string>
+            </dict>
+          </dict>
+          </plist>
+          PLIST
+          LOG="$CM_BUILD_DIR/export.log"
+          set +e
           xcodebuild -exportArchive \
             -archivePath "$CM_BUILD_DIR/TalesAndTails.xcarchive" \
-            -exportPath "$CM_BUILD_DIR/export" \
-            -exportOptionsPlist capacitor/ios-ci/ExportOptions.plist \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$KEY_PATH" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+            -exportOptionsPlist "$CM_BUILD_DIR/ExportOptions.plist" \
+            -exportPath "$CM_BUILD_DIR/export" 2>&1 | tee "$LOG"
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            echo ""
+            echo "================ ERROR SUMMARY (export) ================"
+            grep -E "error:" "$LOG" | sed "s|/Users/builder/clone/||g" | sort -u | fold -s -w 90 | head -n 45
+            grep -E -A10 "following build commands failed" "$LOG" | sed "s|/Users/builder/clone/||g" | fold -s -w 90 | head -n 25
+            grep -E "\*\* EXPORT FAILED \*\*" "$LOG"
+            echo "================ END ERROR SUMMARY ================"
+            exit "$status"
+          fi
+          ls -la "$CM_BUILD_DIR/export"
       - name: Upload to App Store Connect (TestFlight)
         script: |
           xcrun altool --upload-app --type ios \
@@ -104,3 +566,4 @@ workflows:
           rm -rf "$HOME/.appstoreconnect/private_keys"
     artifacts:
       - $CM_BUILD_DIR/export/*.ipa
+      - $CM_BUILD_DIR/*.log
