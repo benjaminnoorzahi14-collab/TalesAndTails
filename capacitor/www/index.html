@@ -18,6 +18,11 @@ button.sel{background:#ffb340;color:#201400;font-weight:700}
 audio{width:100%;margin:12px 0}.row{display:flex;gap:8px;flex-wrap:wrap}.row button{flex:1}
 input{font:inherit;padding:12px;border-radius:12px;border:0;width:110px;text-align:center}
 footer{text-align:center;opacity:.8;padding:18px}.rtl{direction:rtl;text-align:right}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.tile{background:#1b2a5e;border-radius:16px;padding:12px 4px;text-align:center}
+.tile.sel{background:#ffb340;color:#201400}
+.tl{font-size:32px;display:block;line-height:1.2}.tw{font-size:12px;opacity:.85;display:block;margin-top:4px}
+.big{text-align:center}.bigL{font-size:92px;line-height:1.15}.bigW{font-size:24px;margin-top:6px}
 </style></head><body>
 <header><h1>🌙 Tales &amp; Tails</h1><div class="sub" id="tagline"></div></header>
 <main id="app">…</main>
@@ -25,6 +30,18 @@ footer{text-align:center;opacity:.8;padding:18px}.rtl{direction:rtl;text-align:r
 <script>
 const LANGS=[['sv','Svenska'],['en','English'],['fa','فارسی'],['ar','العربية'],['es','Español'],['de','Deutsch'],['ru','Русский'],['hi','हिन्दी'],['zh','中文']];
 const ANIMALS=[['bao','Bao','🐼','Kina'],['misha','Misha','🐻','Ryssland'],['layla','Layla','🐪','Arabvärlden'],['raja','Raja','🐯','Indien'],['toro','Toro','🐂','Spanien'],['leo','Leo','🦁','England'],['tavus','Tavus','🦚','Persien'],['maja','Maja','🫎','Sverige'],['fritz','Fritz','🦊','Tyskland']];
+const ABCLBL={sv:'Alfabetet',en:'Alphabet',fa:'الفبا',ar:'الأبجدية',es:'Alfabeto',de:'Alphabet',ru:'Алфавит',hi:'वर्णमाला',zh:'认字'};
+const ABC_TTS={sv:'sv-SE',en:'en-US',fa:'fa-IR',ar:'ar-SA',es:'es-ES',de:'de-DE',ru:'ru-RU',hi:'hi-IN',zh:'zh-CN'};
+const ALPHABETS={
+sv:['A|Apa|🐵','B|Boll|⚽','C|Citron|🍋','D|Drake|🐉','E|Elefant|🐘','F|Fisk|🐟','G|Gris|🐷','H|Hund|🐶','I|Igelkott|🦔','J|Jordgubbe|🍓','K|Katt|🐱','L|Lejon|🦁','M|Mus|🐭','N|Nalle|🧸','O|Orm|🐍','P|Panda|🐼','Q|Quiz|🧩','R|Räv|🦊','S|Sol|☀️','T|Tiger|🐯','U|Uggla|🦉','V|Varg|🐺','W|Wok|🥘','X|Xylofon|🎵','Y|Yxa|🪓','Z|Zebra|🦓','Å|Åsna|🫏','Ä|Äpple|🍎','Ö|Örn|🦅'],
+en:['A|Apple|🍎','B|Ball|⚽','C|Cat|🐱','D|Dog|🐶','E|Elephant|🐘','F|Fish|🐟','G|Grapes|🍇','H|Horse|🐴','I|Ice cream|🍦','J|Juice|🧃','K|Kite|🪁','L|Lion|🦁','M|Moon|🌙','N|Nose|👃','O|Orange|🍊','P|Panda|🐼','Q|Queen|👸','R|Rabbit|🐰','S|Sun|☀️','T|Tiger|🐯','U|Umbrella|☂️','V|Violin|🎻','W|Whale|🐳','X|Xylophone|🎵','Y|Yo-yo|🪀','Z|Zebra|🦓'],
+de:['A|Apfel|🍎','B|Ball|⚽','C|Clown|🤡','D|Drache|🐉','E|Elefant|🐘','F|Fisch|🐟','G|Giraffe|🦒','H|Hund|🐶','I|Igel|🦔','J|Jacke|🧥','K|Katze|🐱','L|Löwe|🦁','M|Maus|🐭','N|Nase|👃','O|Orange|🍊','P|Panda|🐼','Q|Qualle|🪼','R|Regenbogen|🌈','S|Sonne|☀️','T|Tiger|🐯','U|Uhr|⏰','V|Vogel|🐦','W|Wal|🐳','X|Xylophon|🎵','Y|Yak|🐂','Z|Zebra|🦓','Ä|Ähre|🌾','Ö|Öl|🫒','Ü|Überraschungsei|🥚','ß|Straße|🛣️'],
+es:['A|Avión|✈️','B|Ballena|🐳','C|Casa|🏠','D|Delfín|🐬','E|Elefante|🐘','F|Flor|🌸','G|Gato|🐱','H|Huevo|🥚','I|Isla|🏝️','J|Jirafa|🦒','K|Koala|🐨','L|León|🦁','M|Manzana|🍎','N|Nube|☁️','Ñ|Ñu|🐂','O|Oso|🐻','P|Pájaro|🐦','Q|Queso|🧀','R|Ratón|🐭','S|Sol|☀️','T|Tigre|🐯','U|Uvas|🍇','V|Vaca|🐄','W|Waffle|🧇','X|Xilófono|🎵','Y|Yoyó|🪀','Z|Zapato|👟'],
+ru:['А|Арбуз|🍉','Б|Банан|🍌','В|Волк|🐺','Г|Гриб|🍄','Д|Дом|🏠','Е|Енот|🦝','Ё|Ёжик|🦔','Ж|Жираф|🦒','З|Зебра|🦓','И|Игрушка|🧸','Й|Йогурт|🍦','К|Кот|🐱','Л|Лев|🦁','М|Мяч|⚽','Н|Нос|👃','О|Обезьяна|🐵','П|Панда|🐼','Р|Рыба|🐟','С|Слон|🐘','Т|Тигр|🐯','У|Утка|🦆','Ф|Флаг|🚩','Х|Хлеб|🍞','Ц|Цветок|🌸','Ч|Черепаха|🐢','Ш|Шар|🎈','Щ|Щенок|🐶','Ъ|Подъезд|🚪','Ы|Сыр|🧀','Ь|Медведь|🐻','Э|Экскаватор|🚜','Ю|Юла|🌀','Я|Яблоко|🍎'],
+fa:['ا|اسب|🐴','ب|بادکنک|🎈','پ|پرنده|🐦','ت|توپ|⚽','ث|ثانیه|⏱️','ج|جوجه|🐤','چ|چتر|☂️','ح|حلزون|🐌','خ|خرس|🐻','د|درخت|🌳','ذ|ذرت|🌽','ر|روباه|🦊','ز|زرافه|🦒','ژ|ژله|🍮','س|سیب|🍎','ش|شیر|🦁','ص|صدف|🐚','ض|ضیافت|🍽️','ط|طوطی|🦜','ظ|ظرف|🥣','ع|عنکبوت|🕷️','غ|غورباغه|🐸','ف|فیل|🐘','ق|قایق|⛵','ک|کتاب|📖','گ|گل|🌸','ل|لیمو|🍋','م|ماهی|🐟','ن|نان|🍞','و|ورزش|🏃','ه|هندوانه|🍉','ی|یخ|🧊'],
+ar:['ا|أسد|🦁','ب|بطة|🦆','ت|تفاح|🍎','ث|ثعلب|🦊','ج|جمل|🐪','ح|حصان|🐴','خ|خبز|🍞','د|دجاجة|🐔','ذ|ذرة|🌽','ر|ريشة|🪶','ز|زرافة|🦒','س|سمكة|🐟','ش|شمس|☀️','ص|صقر|🦅','ض|ضفدع|🐸','ط|طائرة|✈️','ظ|ظرف|✉️','ع|عنب|🍇','غ|غيمة|☁️','ف|فيل|🐘','ق|قمر|🌙','ك|كتاب|📖','ل|ليمون|🍋','م|موز|🍌','ن|نجمة|⭐','ه|هدهد|🐦','و|وردة|🌹','ي|يد|✋'],
+hi:['अ|अनार|🍎','आ|आम|🥭','इ|इमली|🌿','ई|ईख|🎋','उ|उल्लू|🦉','ऊ|ऊन|🧶','ऋ|ऋषि|🧙','ए|एक|1️⃣','ऐ|ऐनक|👓','ओ|ओखली|🥣','औ|औषधि|💊','अं|अंगूर|🍇','अः|नमः|🙏','क|कबूतर|🕊️','ख|खरगोश|🐰','ग|गमला|🪴','घ|घड़ी|⏰','ङ|अङ्ग|🦵','च|चम्मच|🥄','छ|छतरी|☂️','ज|जहाज|🚢','झ|झरना|🌊','ञ|पञ्च|✋','ट|टमाटर|🍅','ठ|ठठेरा|🔨','ड|डमरू|🥁','ढ|ढक्कन|🫙','ण|गुण|⭐','त|तरबूज|🍉','थ|थाली|🍽️','द|दरवाज़ा|🚪','ध|धनुष|🏹','न|नल|🚰','प|पतंग|🪁','फ|फल|🍊','ब|बकरी|🐐','भ|भालू|🐻','म|मछली|🐟','य|यज्ञ|🔥','र|रस्सी|🪢','ल|लट्टू|🌀','व|वृक्ष|🌳','श|शलगम|🥕','ष|षट्कोण|⬡','स|सपेरा|🐍','ह|हाथी|🐘'],
+zh:['人|rén|🧑','山|shān|⛰️','水|shuǐ|💧','日|rì|☀️','月|yuè|🌙','木|mù|🌳','火|huǒ|🔥','大|dà|🐘','小|xiǎo|🐜','口|kǒu|👄','手|shǒu|✋','天|tiān|🌤️','地|dì|🌍','花|huā|🌸','鸟|niǎo|🐦','鱼|yú|🐟','马|mǎ|🐴','牛|niú|🐮','羊|yáng|🐑','猫|māo|🐱','狗|gǒu|🐶']};
 const UI={sv:{tag:'Sagor från 9 länder på 9 språk',free:'Gratis',locked:'🔒 Lås upp alla sagor',dl:'Ladda ner ljudpaket',play:'Lyssna',fav:'Favoriter',restore:'Återställ köp',buy:'Lås upp alla 450 sagor',gate:'Föräldralås: vad är',wrong:'Fel svar, försök igen',help:'Hjälp för vuxna: Benjamin.noorzahi@gmail.com',back:'← Tillbaka',dlmsg:'Ljudet för detta språk laddas ner en gång och fungerar sedan offline.',wait:'Laddar ner…',owned:'Alla sagor är upplåsta 🎉',price:'99 kr, engångsköp. Ingen prenumeration.'},
 en:{tag:'Stories from 9 countries in 9 languages',free:'Free',locked:'🔒 Unlock all stories',dl:'Download audio pack',play:'Listen',fav:'Favourites',restore:'Restore Purchases',buy:'Unlock all 450 stories',gate:'Parent gate: what is',wrong:'Wrong answer, try again',help:'Help for grown-ups: Benjamin.noorzahi@gmail.com',back:'← Back',dlmsg:'Audio for this language downloads once, then works offline.',wait:'Downloading…',owned:'All stories are unlocked 🎉',price:'One-time purchase. No subscription.'}};
 let lang=localStorage.lang||'sv', stories=[], unlocked=localStorage.unlocked==='1';
@@ -38,8 +55,28 @@ function home(){
  $('tagline').textContent=ui().tag;
  $('app').innerHTML=`<div class="langs">${LANGS.map(([c,n])=>`<button class="${c===lang?'sel':''}" onclick="setLang('${c}')">${n}</button>`).join('')}</div>
  <div class="grid">${ANIMALS.map(([id,n,e,c])=>`<button class="animal" onclick="list('${id}')">${e}<b>${n}</b><span>${c} · 50</span></button>`).join('')}</div>
- <div class="card"><div class="row"><button onclick="gate('buy')">${unlocked?ui().owned:ui().buy}</button><button onclick="gate('restore')">${ui().restore}</button><button onclick="gate('help')">${'Hjälp / Help'}</button></div>
+ <div class="card"><div class="row" style="margin-bottom:8px"><button onclick="alphabet()">🔤 ${ABCLBL[lang]||'Alphabet'}</button></div><div class="row"><button onclick="gate('buy')">${unlocked?ui().owned:ui().buy}</button><button onclick="gate('restore')">${ui().restore}</button><button onclick="gate('help')">${'Hjälp / Help'}</button></div>
  <p>${ui().price}</p><p id="msg"></p></div>`;
+}
+function alphabet(){
+ const items=ALPHABETS[lang]||ALPHABETS.en, rtl=(lang==='ar'||lang==='fa');
+ $('app').innerHTML=`<button onclick="home()">${ui().back}</button>
+ <div class="card big" id="abcStage"><div style="font-size:64px">🔤</div><div class="bigW">${ABCLBL[lang]||'Alphabet'}</div></div>
+ <div class="tiles" ${rtl?'dir="rtl"':''}>${items.map((it,i)=>{const p=it.split('|');return `<button class="tile" id="abct${i}" onclick="abcTap(${i})"><span class="tl">${p[0]}</span><span class="tw">${p[2]} ${p[1]}</span></button>`}).join('')}</div>`;
+ window.scrollTo(0,0);
+}
+function abcTap(i){
+ const items=ALPHABETS[lang]||ALPHABETS.en, p=items[i].split('|');
+ document.querySelectorAll('.tile').forEach(t=>t.classList.remove('sel'));
+ const el=$('abct'+i); if(el)el.classList.add('sel');
+ $('abcStage').innerHTML=`<div class="bigL">${p[0]}</div><div class="bigW">${p[2]} ${p[1]}</div>`;
+ try{
+  if('speechSynthesis' in window){
+   const u=new SpeechSynthesisUtterance(lang==='zh'?p[0]:p[0]+'. '+p[1]);
+   u.lang=ABC_TTS[lang]||'en-US'; u.rate=0.85;
+   speechSynthesis.cancel(); speechSynthesis.speak(u);
+  }
+ }catch(e){}
 }
 function setLang(c){lang=c;save();home()}
 function list(cid){
