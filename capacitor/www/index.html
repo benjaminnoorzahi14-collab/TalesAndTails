@@ -72,9 +72,24 @@ function abcTap(i){
  $('abcStage').innerHTML=`<div class="bigL">${p[0]}</div><div class="bigW">${p[2]} ${p[1]}</div>`;
  try{
   if('speechSynthesis' in window){
-   const u=new SpeechSynthesisUtterance(lang==='zh'?p[0]:p[0]+'. '+p[1]);
-   u.lang=ABC_TTS[lang]||'en-US'; u.rate=0.85;
-   speechSynthesis.cancel(); speechSynthesis.speak(u);
+   speechSynthesis.cancel();
+   const seq=(window._abcSeq=(window._abcSeq||0)+1), voice=ABC_TTS[lang]||'en-US';
+   const u1=new SpeechSynthesisUtterance(p[0]);
+   u1.lang=voice; u1.rate=0.85;
+   if(lang==='zh'){ speechSynthesis.speak(u1); }
+   else{
+    let done=false;
+    const speakWord=()=>{ if(done||seq!==window._abcSeq)return; done=true;
+     setTimeout(()=>{ if(seq!==window._abcSeq)return;
+      const u2=new SpeechSynthesisUtterance(p[1]);
+      u2.lang=voice; u2.rate=0.75;
+      speechSynthesis.speak(u2);
+     },700);
+    };
+    u1.onend=speakWord; u1.onerror=speakWord;
+    setTimeout(speakWord,2000);
+    speechSynthesis.speak(u1);
+   }
   }
  }catch(e){}
 }
